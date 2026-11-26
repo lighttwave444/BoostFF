@@ -263,19 +263,24 @@ public class MainActivity extends Activity {
             }
             final int total = pkgs.size();
             java.util.LinkedList<String> recentes = new java.util.LinkedList<>();
+            int puladas = 0;
             for (int i = 0; i < total; i++) {
                 final String p = pkgs.get(i);
                 final String nome = nomeApp(p);
                 final String txt = progresso(i + 1, total, nome, recentes);
                 runOnUiThread(() -> log.setText(txt));
-                sh("cmd package clear --cache-only " + p + " >/dev/null 2>&1; "
-                        + "rm -rf /sdcard/Android/data/" + p + "/cache/* 2>/dev/null");
-                recentes.addFirst("OK  " + nome);
+                boolean ok = shTimeout("cmd package clear --user 0 --cache-only " + p
+                        + " >/dev/null 2>&1; rm -rf /sdcard/Android/data/" + p
+                        + "/cache/* >/dev/null 2>&1", 5000);
+                if (!ok) puladas++;
+                recentes.addFirst((ok ? "OK      " : "PULADO  ") + nome);
                 if (recentes.size() > 8) recentes.removeLast();
             }
             try { Thread.sleep(1000); } catch (InterruptedException ignored) {}
             final long depois = armazLivreMb();
-            final String out = "Concluido! " + total + " apps limpos.\n"
+            final int puladasF = puladas;
+            final String out = "Concluido! " + (total - puladasF) + " apps limpos"
+                    + (puladasF > 0 ? ", " + puladasF + " pulados (demoraram demais)" : "") + ".\n"
                     + "Modo: " + (completo ? "completo (cache interno e externo)"
                                             : "só cache externo (Android sem --cache-only)") + "\n"
                     + "Armazenamento livre: " + antes + " -> " + depois + " MB\n"
@@ -298,6 +303,31 @@ public class MainActivity extends Activity {
             }
         }
         log.append("\nFree Fire não encontrado.");
+    }
+
+    // Roda um comando com limite de tempo; mata o processo se passar do limite.
+    // Retorna true se terminou a tempo.
+    static boolean shTimeout(String cmd, long ms) {
+        try {
+            Method m = Shizuku.class.getDeclaredMethod("newProcess",
+                    String[].class, String[].class, String.class);
+            m.setAccessible(true);
+            Process p = (Process) m.invoke(null,
+                    new Object[]{new String[]{"sh", "-c", cmd}, null, null});
+            long fim = System.currentTimeMillis() + ms;
+            while (System.currentTimeMillis() < fim) {
+                try {
+                    p.exitValue();
+                    return true;
+                } catch (IllegalThreadStateException e) {
+                    Thread.sleep(100);
+                }
+            }
+            try { p.destroy(); } catch (Throwable ignored) {}
+            return false;
+        } catch (Throwable t) {
+            return false;
+        }
     }
 
     static String sh(String cmd) {
