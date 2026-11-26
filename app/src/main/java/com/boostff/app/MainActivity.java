@@ -81,23 +81,27 @@ public class MainActivity extends Activity {
         status.setPadding(0, 32, 0, 32);
         root.addView(status);
 
+        // Botao antigo "Limpar RAM e abrir o jogo": escondido, o Modo Jogo ja faz tudo isso.
         btn = new Button(this);
         btn.setText("Limpar RAM e abrir o jogo");
         btn.setAllCaps(false);
         btn.setOnClickListener(v -> boost());
+        btn.setVisibility(android.view.View.GONE);
         root.addView(btn);
 
-        btnCache = new Button(this);
-        btnCache.setText("Limpar cache dos apps");
-        btnCache.setAllCaps(false);
-        btnCache.setOnClickListener(v -> limparCache());
-        root.addView(btnCache);
-
+        // Botao principal: liga/desliga o Modo Jogo (fecha apps, bloqueia, abre o jogo)
         btnModo = new Button(this);
         btnModo.setAllCaps(false);
         btnModo.setOnClickListener(v -> alternarModoJogo());
         root.addView(btnModo);
         atualizarBotaoModo();
+
+        // Botao secundario: libera armazenamento (nao mexe na RAM)
+        btnCache = new Button(this);
+        btnCache.setText("Limpar cache dos apps (armazenamento)");
+        btnCache.setAllCaps(false);
+        btnCache.setOnClickListener(v -> limparCache());
+        root.addView(btnCache);
 
         ScrollView sv = new ScrollView(this);
         log = new TextView(this);
