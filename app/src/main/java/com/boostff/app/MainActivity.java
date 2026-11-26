@@ -217,6 +217,10 @@ public class MainActivity extends Activity {
         return sf.getAvailableBytes() / (1024 * 1024);
     }
 
+    // false = limpa so apps instalados pelo usuario (modo seguro).
+    // O pm trim-caches ja cobre o cache geral do sistema.
+    static final boolean LIMPAR_SISTEMA = false;
+
     // Apps do sistema que NUNCA devem ser limpos (mexer neles trava a interface).
     static final String[] NUNCA_LIMPAR = {
             "android", "com.android.systemui", "com.android.settings", "com.android.phone",
@@ -273,8 +277,10 @@ public class MainActivity extends Activity {
             final boolean completo = !t.isEmpty() && !t.equals("0") && !t.startsWith("erro");
 
             java.util.List<String> pkgs = new java.util.ArrayList<>();
-            String[] listas = {"cmd package list packages -3 | cut -d: -f2",
-                               "cmd package list packages -s | cut -d: -f2"};
+            String[] listas = LIMPAR_SISTEMA
+                    ? new String[]{"cmd package list packages -3 | cut -d: -f2",
+                                   "cmd package list packages -s | cut -d: -f2"}
+                    : new String[]{"cmd package list packages -3 | cut -d: -f2"};
             for (String cmdLista : listas) {
                 for (String l : sh(cmdLista).split("\n")) {
                     l = l.trim();
