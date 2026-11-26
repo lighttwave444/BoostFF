@@ -10,6 +10,8 @@ import android.graphics.Color;
 import android.graphics.Typeface;
 import android.os.BatteryManager;
 import android.os.Bundle;
+import android.os.Environment;
+import android.os.StatFs;
 import android.view.Gravity;
 import android.widget.Button;
 import android.widget.LinearLayout;
@@ -39,7 +41,7 @@ public class MainActivity extends Activity {
     static final float TEMP_ALERTA = 42f;
 
     TextView status, log;
-    Button btn;
+    Button btn, btnCache;
 
     final Shizuku.OnRequestPermissionResultListener permListener =
             (code, result) -> runOnUiThread(this::refresh);
@@ -70,6 +72,12 @@ public class MainActivity extends Activity {
         btn.setAllCaps(false);
         btn.setOnClickListener(v -> boost());
         root.addView(btn);
+
+        btnCache = new Button(this);
+        btnCache.setText("Limpar cache dos apps");
+        btnCache.setAllCaps(false);
+        btnCache.setOnClickListener(v -> limparCache());
+        root.addView(btnCache);
 
         ScrollView sv = new ScrollView(this);
         log = new TextView(this);
@@ -183,6 +191,51 @@ public class MainActivity extends Activity {
                 refresh();
                 btn.setEnabled(true);
                 abrirJogo();
+            });
+        }).start();
+    }
+
+    boolean shizukuOk() {
+        try {
+            if (!Shizuku.pingBinder()) {
+                log.setText("Abra o Shizuku e inicie ele primeiro.");
+                return false;
+            }
+            if (Shizuku.checkSelfPermission() != PackageManager.PERMISSION_GRANTED) {
+                Shizuku.requestPermission(1);
+                return false;
+            }
+        } catch (Throwable t) {
+            log.setText("Erro com o Shizuku: " + t);
+            return false;
+        }
+        return true;
+    }
+
+    long armazLivreMb() {
+        StatFs sf = new StatFs(Environment.getDataDirectory().getPath());
+        return sf.getAvailableBytes() / (1024 * 1024);
+    }
+
+    // Limpa o cache de todos os apps (nao apaga dados nem login).
+    // Libera ARMAZENAMENTO, nao RAM. Tambem limpa o cache do Free Fire.
+    void limparCache() {
+        if (!shizukuOk()) return;
+        btn.setEnabled(false);
+        btnCache.setEnabled(false);
+        log.setText("Limpando cache dos apps...\n");
+        final long antes = armazLivreMb();
+        new Thread(() -> {
+            String r = sh("pm trim-caches 999G");
+            final long depois = armazLivreMb();
+            final String out = "Armazenamento livre: " + antes + " -> " + depois + " MB\n"
+                    + "Cache liberado: " + (depois - antes) + " MB\n"
+                    + (r.trim().isEmpty() ? "" : "\n" + r);
+            runOnUiThread(() -> {
+                log.setText(out);
+                refresh();
+                btn.setEnabled(true);
+                btnCache.setEnabled(true);
             });
         }).start();
     }
