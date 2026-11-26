@@ -217,29 +217,65 @@ public class MainActivity extends Activity {
         return sf.getAvailableBytes() / (1024 * 1024);
     }
 
+    String nomeApp(String pkg) {
+        try {
+            PackageManager pm = getPackageManager();
+            return pm.getApplicationLabel(pm.getApplicationInfo(pkg, 0)).toString();
+        } catch (Throwable t) {
+            return pkg;
+        }
+    }
+
+    String progresso(int atual, int total, String nome, java.util.List<String> recentes) {
+        int pct = atual * 100 / total;
+        int cheios = pct / 5;
+        StringBuilder b = new StringBuilder();
+        b.append("Limpando cache... ").append(atual).append("/").append(total)
+                .append(" (").append(pct).append("%)\n[");
+        for (int k = 0; k < 20; k++) b.append(k < cheios ? "#" : "-");
+        b.append("]\n\nAgora: ").append(nome).append("\n\n");
+        for (String r : recentes) b.append(r).append("\n");
+        return b.toString();
+    }
+
     // Zera o cache de TODOS os apps instalados (nao apaga dados nem login).
     // Libera ARMAZENAMENTO, nao RAM. Inclui o cache do Free Fire.
+    // Mostra na tela cada app enquanto e limpo.
     void limparCache() {
         if (!shizukuOk()) return;
         btn.setEnabled(false);
         btnCache.setEnabled(false);
-        log.setText("Limpando cache de todos os apps...\nPode levar alguns segundos.\n");
+        log.setText("Preparando a limpeza...\n");
         final long antes = armazLivreMb();
         final String meuPkg = getPackageName();
         new Thread(() -> {
             // 1) limpeza geral do sistema
             sh("pm trim-caches 999G");
-            // 2) limpeza app por app (pega o que o trim-caches deixa)
+            // 2) limpeza app por app, mostrando o progresso
             String t = sh("cmd package help 2>&1 | grep -c cache-only").trim();
             final boolean completo = !t.isEmpty() && !t.equals("0") && !t.startsWith("erro");
-            String n = sh("n=0; for p in $(cmd package list packages | cut -d: -f2); do "
-                    + "case $p in " + meuPkg + "|moe.shizuku.privileged.api) continue;; esac; "
-                    + "cmd package clear --cache-only $p >/dev/null 2>&1; "
-                    + "rm -rf /sdcard/Android/data/$p/cache/* 2>/dev/null; "
-                    + "n=$((n+1)); done; echo $n").trim();
+            String lista = sh("cmd package list packages | cut -d: -f2");
+            java.util.List<String> pkgs = new java.util.ArrayList<>();
+            for (String l : lista.split("\n")) {
+                l = l.trim();
+                if (l.isEmpty() || l.equals(meuPkg) || l.equals("moe.shizuku.privileged.api")) continue;
+                pkgs.add(l);
+            }
+            final int total = pkgs.size();
+            java.util.LinkedList<String> recentes = new java.util.LinkedList<>();
+            for (int i = 0; i < total; i++) {
+                final String p = pkgs.get(i);
+                final String nome = nomeApp(p);
+                final String txt = progresso(i + 1, total, nome, recentes);
+                runOnUiThread(() -> log.setText(txt));
+                sh("cmd package clear --cache-only " + p + " >/dev/null 2>&1; "
+                        + "rm -rf /sdcard/Android/data/" + p + "/cache/* 2>/dev/null");
+                recentes.addFirst("OK  " + nome);
+                if (recentes.size() > 8) recentes.removeLast();
+            }
             try { Thread.sleep(1000); } catch (InterruptedException ignored) {}
             final long depois = armazLivreMb();
-            final String out = "Apps processados: " + n + "\n"
+            final String out = "Concluido! " + total + " apps limpos.\n"
                     + "Modo: " + (completo ? "completo (cache interno e externo)"
                                             : "só cache externo (Android sem --cache-only)") + "\n"
                     + "Armazenamento livre: " + antes + " -> " + depois + " MB\n"
