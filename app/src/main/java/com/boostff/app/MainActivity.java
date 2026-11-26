@@ -260,109 +260,37 @@ public class MainActivity extends Activity {
         return b.toString();
     }
 
-    // Zera o cache de TODOS os apps instalados (nao apaga dados nem login).
-    // Libera ARMAZENAMENTO, nao RAM. Inclui o cache do Free Fire.
-    // Usa UM unico processo no Shizuku (menos carga no sistema) e le o
-    // progresso em tempo real. Apps de terceiros primeiro, sistema depois.
+    // Limpa o cache de todos os apps com UM unico comando do sistema
+    // (pm trim-caches). Nao apaga dados nem login. Libera ARMAZENAMENTO, nao RAM.
+    // O loop app por app foi removido: derrubava o system_server (Watchdog).
     void limparCache() {
         if (!shizukuOk()) return;
         btn.setEnabled(false);
         btnCache.setEnabled(false);
-        log.setText("Preparando a limpeza...\n");
         final long antes = armazLivreMb();
-        final String meuPkg = getPackageName();
+        final boolean[] pronto = {false};
+        final long inicio = System.currentTimeMillis();
+        // contador de segundos, so para mostrar que esta trabalhando
+        new Thread(() -> {
+            while (!pronto[0]) {
+                final long seg = (System.currentTimeMillis() - inicio) / 1000;
+                runOnUiThread(() -> log.setText("Limpando cache de todos os apps...\n"
+                        + "Tempo: " + seg + " s\n"
+                        + "Armazenamento livre agora: " + armazLivreMb() + " MB\n"));
+                try { Thread.sleep(1000); } catch (InterruptedException e) { return; }
+            }
+        }).start();
         new Thread(() -> {
             sh("pm trim-caches 999G");
-            String t = sh("cmd package help 2>&1 | grep -c cache-only").trim();
-            final boolean completo = !t.isEmpty() && !t.equals("0") && !t.startsWith("erro");
-
-            java.util.List<String> pkgs = new java.util.ArrayList<>();
-            String[] listas = LIMPAR_SISTEMA
-                    ? new String[]{"cmd package list packages -3 | cut -d: -f2",
-                                   "cmd package list packages -s | cut -d: -f2"}
-                    : new String[]{"cmd package list packages -3 | cut -d: -f2"};
-            for (String cmdLista : listas) {
-                for (String l : sh(cmdLista).split("\n")) {
-                    l = l.trim();
-                    if (l.isEmpty() || l.equals(meuPkg) || intocavel(l)) continue;
-                    pkgs.add(l);
-                }
-            }
-            final int total = pkgs.size();
-            StringBuilder lista = new StringBuilder();
-            for (String x : pkgs) lista.append(x).append(' ');
-
-            String script = "exec 2>/dev/null; T=''; command -v timeout >/dev/null && T='timeout 6'; "
-                    + "i=0; for p in " + lista + "; do i=$((i+1)); echo \"A $i $p\"; "
-                    + "if $T cmd package clear --user 0 --cache-only $p >/dev/null 2>&1; "
-                    + "then echo \"O $p\"; else echo \"S $p\"; fi; "
-                    + (completo ? "" : "rm -rf /sdcard/Android/data/$p/cache/* >/dev/null 2>&1; ")
-                    + "sleep 0.2; done; echo FIM";
-
-            int puladas = 0;
-            int idx = 0;
-            boolean terminou = false;
-            java.util.LinkedList<String> recentes = new java.util.LinkedList<>();
-            String erro = "";
-            try {
-                Method m = Shizuku.class.getDeclaredMethod("newProcess",
-                        String[].class, String[].class, String.class);
-                m.setAccessible(true);
-                final Process proc = (Process) m.invoke(null,
-                        new Object[]{new String[]{"sh", "-c", script}, null, null});
-                final long[] ultimo = {System.currentTimeMillis()};
-                final boolean[] fim = {false};
-                // Vigia: se ficar 25 s sem nenhuma resposta, cancela tudo
-                Thread vigia = new Thread(() -> {
-                    while (!fim[0]) {
-                        try { Thread.sleep(1000); } catch (InterruptedException e) { return; }
-                        if (System.currentTimeMillis() - ultimo[0] > 25000) {
-                            try { proc.destroy(); } catch (Throwable ignored) {}
-                            return;
-                        }
-                    }
-                });
-                vigia.start();
-                BufferedReader r = new BufferedReader(new InputStreamReader(proc.getInputStream()));
-                String line;
-                while ((line = r.readLine()) != null) {
-                    ultimo[0] = System.currentTimeMillis();
-                    if (line.startsWith("A ")) {
-                        String[] a2 = line.split(" ", 3);
-                        idx = Integer.parseInt(a2[1]);
-                        final String txt = progresso(idx, total, nomeApp(a2[2]), recentes);
-                        runOnUiThread(() -> log.setText(txt));
-                    } else if (line.startsWith("O ")) {
-                        recentes.addFirst("OK      " + nomeApp(line.substring(2)));
-                        if (recentes.size() > 8) recentes.removeLast();
-                    } else if (line.startsWith("S ")) {
-                        puladas++;
-                        recentes.addFirst("PULADO  " + nomeApp(line.substring(2)));
-                        if (recentes.size() > 8) recentes.removeLast();
-                    } else if (line.startsWith("FIM")) {
-                        terminou = true;
-                    }
-                }
-                fim[0] = true;
-                try { r.close(); } catch (Throwable ignored) {}
-                try { proc.destroy(); } catch (Throwable ignored) {}
-            } catch (Throwable e) {
-                erro = "\nErro: " + e;
-            }
-
-            try { Thread.sleep(1000); } catch (InterruptedException ignored) {}
+            try { Thread.sleep(2000); } catch (InterruptedException ignored) {}
+            sh("pm trim-caches 999G"); // segunda passada
+            pronto[0] = true;
+            try { Thread.sleep(1200); } catch (InterruptedException ignored) {}
             final long depois = armazLivreMb();
-            final int puladasF = puladas;
-            final int feitas = Math.max(0, idx - puladas);
-            final boolean terminouF = terminou;
-            final String erroF = erro;
-            final String out = (terminouF ? "Concluido! " : "INTERROMPIDO (um app travou).\n")
-                    + feitas + " apps limpos"
-                    + (puladasF > 0 ? ", " + puladasF + " pulados" : "") + ".\n"
-                    + "Modo: " + (completo ? "completo (cache interno e externo)"
-                                            : "só cache externo (Android sem --cache-only)") + "\n"
+            final long seg = (System.currentTimeMillis() - inicio) / 1000;
+            final String out = "Concluido em " + seg + " s.\n"
                     + "Armazenamento livre: " + antes + " -> " + depois + " MB\n"
-                    + "Cache liberado: " + (depois - antes) + " MB" + erroF + "\n";
+                    + "Cache liberado: " + (depois - antes) + " MB\n";
             runOnUiThread(() -> {
                 log.setText(out);
                 refresh();
