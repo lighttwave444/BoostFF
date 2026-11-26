@@ -26,22 +26,36 @@ import rikka.shizuku.Shizuku;
 
 public class MainActivity extends Activity {
 
-    // Apps que serao fechados antes de jogar (edite a lista se quiser)
+    // Apps que serao fechados antes de jogar (edite a lista se quiser).
+    // Baseada no diagnostico de RAM do aparelho. NAO colocar aqui: Play Services (gms),
+    // teclado, launcher, SystemUI, discador/telefone, Shizuku e Termux.
     static final String[] KILL = {
-            "com.zhiliaoapp.musically",
+            "com.instagram.android",
             "com.meitu.wink",
-            "com.google.android.gm",
+            "com.snaptube.premium",
+            "com.android.everycine.mob",
+            "com.google.android.apps.messaging",
+            "com.anthropic.claude",
             "com.google.android.apps.photos",
-            "com.android.chrome",
-            "com.facebook.services",
             "com.google.android.apps.nbu.files",
+            "com.android.vending",
+            "com.google.android.tts",
+            "com.google.android.googlequicksearchbox",
+            "com.google.android.projection.gearhead",
+            "ru.zdevs.zarchiver",
+            "com.whatsapp",
+            "org.telegram.messenger",
+            "com.zhiliaoapp.musically",
+            "com.android.chrome",
+            "com.google.android.gm",
+            "com.facebook.services",
             "com.google.android.documentsui"
     };
     static final String[] GAMES = {"com.dts.freefireth", "com.dts.freefiremax"};
     static final float TEMP_ALERTA = 42f;
 
     TextView status, log;
-    Button btn, btnCache;
+    Button btn, btnCache, btnModo;
 
     final Shizuku.OnRequestPermissionResultListener permListener =
             (code, result) -> runOnUiThread(this::refresh);
@@ -78,6 +92,12 @@ public class MainActivity extends Activity {
         btnCache.setAllCaps(false);
         btnCache.setOnClickListener(v -> limparCache());
         root.addView(btnCache);
+
+        btnModo = new Button(this);
+        btnModo.setAllCaps(false);
+        btnModo.setOnClickListener(v -> alternarModoJogo());
+        root.addView(btnModo);
+        atualizarBotaoModo();
 
         ScrollView sv = new ScrollView(this);
         log = new TextView(this);
@@ -296,6 +316,66 @@ public class MainActivity extends Activity {
                 refresh();
                 btn.setEnabled(true);
                 btnCache.setEnabled(true);
+            });
+        }).start();
+    }
+
+    // ---------- MODO JOGO ----------
+    // Ligado: ativa Nao Perturbe, fecha os apps da lista KILL e impede que
+    // eles rodem em segundo plano. Desligado: tudo volta ao normal.
+    boolean modoJogoLigado() {
+        return getSharedPreferences("boostff", MODE_PRIVATE).getBoolean("modo_jogo", false);
+    }
+
+    void atualizarBotaoModo() {
+        btnModo.setText(modoJogoLigado()
+                ? "Modo Jogo: LIGADO (toque para desligar)"
+                : "Modo Jogo: desligado (toque para ligar)");
+    }
+
+    String listaKill() {
+        StringBuilder b = new StringBuilder();
+        for (String k : KILL) b.append(k).append(' ');
+        return b.toString();
+    }
+
+    void alternarModoJogo() {
+        if (!shizukuOk()) return;
+        final boolean ligar = !modoJogoLigado();
+        btn.setEnabled(false);
+        btnCache.setEnabled(false);
+        btnModo.setEnabled(false);
+        log.setText(ligar ? "Ligando o Modo Jogo...\n" : "Desligando o Modo Jogo...\n");
+        new Thread(() -> {
+            String script;
+            if (ligar) {
+                script = "exec 2>/dev/null; cmd notification set_dnd on; for p in " + listaKill()
+                        + "; do cmd appops set $p RUN_ANY_IN_BACKGROUND deny; am force-stop $p; "
+                        + "sleep 0.3; done; am kill-all; echo FIM";
+            } else {
+                script = "exec 2>/dev/null; cmd notification set_dnd off; for p in " + listaKill()
+                        + "; do cmd appops set $p RUN_ANY_IN_BACKGROUND default; "
+                        + "sleep 0.2; done; echo FIM";
+            }
+            String r = sh(script);
+            final boolean ok = r.contains("FIM");
+            if (ok) {
+                getSharedPreferences("boostff", MODE_PRIVATE).edit()
+                        .putBoolean("modo_jogo", ligar).apply();
+            }
+            final String out = !ok ? "Nao deu certo: " + r
+                    : ligar ? "Modo Jogo LIGADO.\nNao Perturbe ativado e " + KILL.length
+                            + " apps fechados e bloqueados em segundo plano.\n"
+                            + "Quando terminar de jogar, toque aqui de novo para desligar.\n"
+                    : "Modo Jogo desligado. Apps e notificacoes voltaram ao normal.\n";
+            runOnUiThread(() -> {
+                log.setText(out);
+                atualizarBotaoModo();
+                refresh();
+                btn.setEnabled(true);
+                btnCache.setEnabled(true);
+                btnModo.setEnabled(true);
+                if (ok && ligar) abrirJogo();
             });
         }).start();
     }
