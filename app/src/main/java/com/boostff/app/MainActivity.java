@@ -69,7 +69,7 @@ public class MainActivity extends Activity {
         root.setPadding(48, 96, 48, 48);
 
         TextView title = new TextView(this);
-        title.setText("Boost FF");
+        title.setText("Boost FF v2");
         title.setTextColor(Color.WHITE);
         title.setTextSize(28);
         title.setTypeface(Typeface.DEFAULT_BOLD);
