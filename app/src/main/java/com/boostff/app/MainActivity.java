@@ -217,6 +217,24 @@ public class MainActivity extends Activity {
         return sf.getAvailableBytes() / (1024 * 1024);
     }
 
+    // Apps do sistema que NUNCA devem ser limpos (mexer neles trava a interface).
+    static final String[] NUNCA_LIMPAR = {
+            "android", "com.android.systemui", "com.android.settings", "com.android.phone",
+            "com.android.server.telecom", "com.android.bluetooth", "com.android.nfc",
+            "com.android.shell", "com.android.keychain", "com.android.networkstack",
+            "com.android.permissioncontroller", "com.google.android.permissioncontroller",
+            "com.google.android.gms", "com.google.android.gsf",
+            "com.motorola.launcher3", "com.android.launcher3",
+            "com.google.android.apps.nexuslauncher", "moe.shizuku.privileged.api"
+    };
+
+    static boolean intocavel(String p) {
+        for (String n : NUNCA_LIMPAR) if (p.equals(n)) return true;
+        return p.startsWith("com.android.providers.") || p.contains("inputmethod")
+                || p.contains("keyboard") || p.contains("systemui")
+                || p.contains(".overlay") || p.contains(".launcher");
+    }
+
     String nomeApp(String pkg) {
         try {
             PackageManager pm = getPackageManager();
@@ -258,7 +276,7 @@ public class MainActivity extends Activity {
             java.util.List<String> pkgs = new java.util.ArrayList<>();
             for (String l : lista.split("\n")) {
                 l = l.trim();
-                if (l.isEmpty() || l.equals(meuPkg) || l.equals("moe.shizuku.privileged.api")) continue;
+                if (l.isEmpty() || l.equals(meuPkg) || intocavel(l)) continue;
                 pkgs.add(l);
             }
             final int total = pkgs.size();
@@ -269,11 +287,13 @@ public class MainActivity extends Activity {
                 final String nome = nomeApp(p);
                 final String txt = progresso(i + 1, total, nome, recentes);
                 runOnUiThread(() -> log.setText(txt));
-                boolean ok = shTimeout("cmd package clear --user 0 --cache-only " + p
+                boolean ok = shTimeout("echo " + p + " > /sdcard/boostff_last.txt; "
+                        + "cmd package clear --user 0 --cache-only " + p
                         + " >/dev/null 2>&1; rm -rf /sdcard/Android/data/" + p
                         + "/cache/* >/dev/null 2>&1", 5000);
                 if (!ok) puladas++;
                 recentes.addFirst((ok ? "OK      " : "PULADO  ") + nome);
+                try { Thread.sleep(150); } catch (InterruptedException ignored) {}
                 if (recentes.size() > 8) recentes.removeLast();
             }
             try { Thread.sleep(1000); } catch (InterruptedException ignored) {}
