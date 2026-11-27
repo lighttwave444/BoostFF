@@ -5,10 +5,13 @@ import android.app.ActivityManager;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
+import android.content.pm.ActivityInfo;
 import android.content.pm.PackageManager;
+import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.Paint;
+import android.graphics.Rect;
 import android.graphics.Typeface;
 import android.os.BatteryManager;
 import android.os.Bundle;
@@ -58,7 +61,7 @@ public class MainActivity extends Activity {
     static final float TEMP_ALERTA = 42f;
 
     TextView status, log;
-    Button btn, btnCache, btnModo, btnMapa, btnGirar, btnZerar;
+    Button btn, btnCache, btnModo, btnMapa, btnGirar, btnZerar, btnCheio;
     HeatView heat;
     static final int MAP_COLS = 24;   // eixo X do painel (retrato)
     static final int MAP_ROWS = 54;   // eixo Y do painel (retrato)
@@ -75,7 +78,7 @@ public class MainActivity extends Activity {
         root.setPadding(48, 96, 48, 48);
 
         TextView title = new TextView(this);
-        title.setText("Boost FF v3");
+        title.setText("Boost FF v4");
         title.setTextColor(Color.WHITE);
         title.setTextSize(28);
         title.setTypeface(Typeface.DEFAULT_BOLD);
@@ -119,6 +122,12 @@ public class MainActivity extends Activity {
         heat.grid = carregarMapa();
         heat.rot = getSharedPreferences("boostff", MODE_PRIVATE).getInt("mapa_rot", 0);
         root.addView(heat);
+
+        btnCheio = new Button(this);
+        btnCheio.setText("Ver mapa em tela cheia (tamanho real)");
+        btnCheio.setAllCaps(false);
+        btnCheio.setOnClickListener(v -> abrirMapaCheio());
+        root.addView(btnCheio);
 
         LinearLayout linhaMapa = new LinearLayout(this);
         linhaMapa.setOrientation(LinearLayout.HORIZONTAL);
@@ -366,14 +375,17 @@ public class MainActivity extends Activity {
     class HeatView extends View {
         float[] grid = new float[MAP_COLS * MAP_ROWS];
         int rot = 0;
+        boolean cheio = false;   // true = ocupa a tela toda, no tamanho real
         final Paint p = new Paint();
+        Bitmap bmp;
 
         HeatView(Context c) { super(c); }
 
         @Override
         protected void onMeasure(int wSpec, int hSpec) {
             int w = MeasureSpec.getSize(wSpec);
-            setMeasuredDimension(w, w * MAP_COLS / MAP_ROWS);
+            if (cheio) setMeasuredDimension(w, MeasureSpec.getSize(hSpec));
+            else setMeasuredDimension(w, w * MAP_COLS / MAP_ROWS);
         }
 
         @Override
@@ -384,21 +396,39 @@ public class MainActivity extends Activity {
             cv.drawRect(0, 0, w, h, p);
             float max = 0;
             for (float v : grid) if (v > max) max = v;
-            float cw = (float) w / MAP_ROWS, ch = (float) h / MAP_COLS;
             if (max > 0) {
+                if (bmp == null) bmp = Bitmap.createBitmap(MAP_ROWS, MAP_COLS, Bitmap.Config.ARGB_8888);
                 double den = Math.log1p(max);
                 for (int c = 0; c < MAP_COLS; c++) {
                     for (int r = 0; r < MAP_ROWS; r++) {
                         float v = grid[c * MAP_ROWS + r];
-                        if (v <= 0) continue;
-                        float t = (float) (Math.log1p(v) / den);
-                        float[] hsv = {240f * (1f - t), 1f, 1f};
-                        p.setColor(Color.HSVToColor((int) (70 + 185 * t), hsv));
+                        int cor = 0;
+                        if (v > 0) {
+                            float t = (float) (Math.log1p(v) / den);
+                            float[] hsv = {240f * (1f - t), 1f, 1f};
+                            cor = Color.HSVToColor((int) (70 + 185 * t), hsv);
+                        }
                         int sx = rot == 0 ? r : (MAP_ROWS - 1 - r);
                         int sy = rot == 0 ? (MAP_COLS - 1 - c) : c;
-                        cv.drawRect(sx * cw, sy * ch, (sx + 1) * cw, (sy + 1) * ch, p);
+                        bmp.setPixel(sx, sy, cor);
                     }
                 }
+                Paint bp = new Paint();
+                bp.setFilterBitmap(true);
+                cv.drawBitmap(bmp, null, new Rect(0, 0, w, h), bp);
+            }
+            if (cheio) {
+                float dp = getResources().getDisplayMetrics().density;
+                p.setStyle(Paint.Style.STROKE);
+                p.setStrokeWidth(1f);
+                p.setColor(Color.argb(60, 255, 255, 255));
+                for (int i = 1; i < 10; i++) cv.drawLine(w * i / 10f, 0, w * i / 10f, h, p);
+                for (int j = 1; j < 5; j++) cv.drawLine(0, h * j / 5f, w, h * j / 5f, p);
+                p.setStyle(Paint.Style.FILL);
+                p.setColor(Color.argb(190, 255, 255, 255));
+                p.setTextSize(dp * 13f);
+                cv.drawText("Toque: fechar   |   Segure: girar o mapa   |   Linhas = 10% da tela",
+                        dp * 12f, h - dp * 12f, p);
             }
             p.setStyle(Paint.Style.STROKE);
             p.setStrokeWidth(2f);
@@ -406,6 +436,48 @@ public class MainActivity extends Activity {
             cv.drawRect(1, 1, w - 1, h - 1, p);
             cv.drawLine(w / 2f, 0, w / 2f, h, p);
         }
+    }
+
+    // Mostra o mapa ocupando a tela inteira, na mesma proporcao e posicao
+    // que o jogo, para comparar com o HUD. A tela gira para o lado do mapa.
+    void abrirMapaCheio() {
+        final android.app.Dialog d = new android.app.Dialog(this,
+                android.R.style.Theme_Black_NoTitleBar_Fullscreen);
+        final HeatView hv = new HeatView(this);
+        hv.cheio = true;
+        hv.grid = heat.grid;
+        hv.rot = heat.rot;
+        hv.setOnClickListener(v -> d.dismiss());
+        hv.setOnLongClickListener(v -> {
+            hv.rot = hv.rot == 0 ? 1 : 0;
+            heat.rot = hv.rot;
+            getSharedPreferences("boostff", MODE_PRIVATE).edit().putInt("mapa_rot", hv.rot).apply();
+            setRequestedOrientation(hv.rot == 0
+                    ? ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
+                    : ActivityInfo.SCREEN_ORIENTATION_REVERSE_LANDSCAPE);
+            hv.invalidate();
+            heat.invalidate();
+            return true;
+        });
+        d.setContentView(hv);
+        d.setOnDismissListener(x -> setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED));
+        setRequestedOrientation(hv.rot == 0
+                ? ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
+                : ActivityInfo.SCREEN_ORIENTATION_REVERSE_LANDSCAPE);
+        android.view.Window win = d.getWindow();
+        if (win != null) {
+            if (android.os.Build.VERSION.SDK_INT >= 28) {
+                android.view.WindowManager.LayoutParams lp = win.getAttributes();
+                lp.layoutInDisplayCutoutMode =
+                        android.view.WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
+                win.setAttributes(lp);
+            }
+            win.getDecorView().setSystemUiVisibility(
+                    View.SYSTEM_UI_FLAG_FULLSCREEN | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
+                    | View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY | View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+                    | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION);
+        }
+        d.show();
     }
 
     float[] carregarMapa() {
