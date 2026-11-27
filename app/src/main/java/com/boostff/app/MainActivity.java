@@ -6,13 +6,16 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
 import android.content.pm.PackageManager;
+import android.graphics.Canvas;
 import android.graphics.Color;
+import android.graphics.Paint;
 import android.graphics.Typeface;
 import android.os.BatteryManager;
 import android.os.Bundle;
 import android.os.Environment;
 import android.os.StatFs;
 import android.view.Gravity;
+import android.view.View;
 import android.widget.Button;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
@@ -55,7 +58,10 @@ public class MainActivity extends Activity {
     static final float TEMP_ALERTA = 42f;
 
     TextView status, log;
-    Button btn, btnCache, btnModo;
+    Button btn, btnCache, btnModo, btnMapa, btnGirar, btnZerar;
+    HeatView heat;
+    static final int MAP_COLS = 24;   // eixo X do painel (retrato)
+    static final int MAP_ROWS = 54;   // eixo Y do painel (retrato)
 
     final Shizuku.OnRequestPermissionResultListener permListener =
             (code, result) -> runOnUiThread(this::refresh);
@@ -69,7 +75,7 @@ public class MainActivity extends Activity {
         root.setPadding(48, 96, 48, 48);
 
         TextView title = new TextView(this);
-        title.setText("Boost FF v2");
+        title.setText("Boost FF v3");
         title.setTextColor(Color.WHITE);
         title.setTextSize(28);
         title.setTypeface(Typeface.DEFAULT_BOLD);
@@ -102,6 +108,34 @@ public class MainActivity extends Activity {
         btnCache.setAllCaps(false);
         btnCache.setOnClickListener(v -> limparCache());
         root.addView(btnCache);
+
+        // ----- Mapa de toques (mapa de calor para ajustar o HUD) -----
+        btnMapa = new Button(this);
+        btnMapa.setAllCaps(false);
+        btnMapa.setOnClickListener(v -> alternarGravacaoToques());
+        root.addView(btnMapa);
+
+        heat = new HeatView(this);
+        heat.grid = carregarMapa();
+        heat.rot = getSharedPreferences("boostff", MODE_PRIVATE).getInt("mapa_rot", 0);
+        root.addView(heat);
+
+        LinearLayout linhaMapa = new LinearLayout(this);
+        linhaMapa.setOrientation(LinearLayout.HORIZONTAL);
+        btnGirar = new Button(this);
+        btnGirar.setText("Girar mapa");
+        btnGirar.setAllCaps(false);
+        btnGirar.setOnClickListener(v -> girarMapa());
+        btnZerar = new Button(this);
+        btnZerar.setText("Zerar mapa");
+        btnZerar.setAllCaps(false);
+        btnZerar.setOnClickListener(v -> zerarMapa());
+        linhaMapa.addView(btnGirar, new LinearLayout.LayoutParams(0,
+                LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        linhaMapa.addView(btnZerar, new LinearLayout.LayoutParams(0,
+                LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        root.addView(linhaMapa);
+        atualizarBotaoMapa();
 
         ScrollView sv = new ScrollView(this);
         log = new TextView(this);
@@ -324,6 +358,286 @@ public class MainActivity extends Activity {
         }).start();
     }
 
+    // ---------- MAPA DE TOQUES ----------
+    // Grava os toques da tela com o getevent (via Shizuku) so enquanto voce
+    // mandar gravar. O log bruto e apagado ao parar; so ficam numeros somados
+    // por regiao da tela (tempo com o dedo em cada area), nada de sequencia.
+
+    class HeatView extends View {
+        float[] grid = new float[MAP_COLS * MAP_ROWS];
+        int rot = 0;
+        final Paint p = new Paint();
+
+        HeatView(Context c) { super(c); }
+
+        @Override
+        protected void onMeasure(int wSpec, int hSpec) {
+            int w = MeasureSpec.getSize(wSpec);
+            setMeasuredDimension(w, w * MAP_COLS / MAP_ROWS);
+        }
+
+        @Override
+        protected void onDraw(Canvas cv) {
+            int w = getWidth(), h = getHeight();
+            p.setStyle(Paint.Style.FILL);
+            p.setColor(Color.parseColor("#1c1c20"));
+            cv.drawRect(0, 0, w, h, p);
+            float max = 0;
+            for (float v : grid) if (v > max) max = v;
+            float cw = (float) w / MAP_ROWS, ch = (float) h / MAP_COLS;
+            if (max > 0) {
+                double den = Math.log1p(max);
+                for (int c = 0; c < MAP_COLS; c++) {
+                    for (int r = 0; r < MAP_ROWS; r++) {
+                        float v = grid[c * MAP_ROWS + r];
+                        if (v <= 0) continue;
+                        float t = (float) (Math.log1p(v) / den);
+                        float[] hsv = {240f * (1f - t), 1f, 1f};
+                        p.setColor(Color.HSVToColor((int) (70 + 185 * t), hsv));
+                        int sx = rot == 0 ? r : (MAP_ROWS - 1 - r);
+                        int sy = rot == 0 ? (MAP_COLS - 1 - c) : c;
+                        cv.drawRect(sx * cw, sy * ch, (sx + 1) * cw, (sy + 1) * ch, p);
+                    }
+                }
+            }
+            p.setStyle(Paint.Style.STROKE);
+            p.setStrokeWidth(2f);
+            p.setColor(Color.parseColor("#666666"));
+            cv.drawRect(1, 1, w - 1, h - 1, p);
+            cv.drawLine(w / 2f, 0, w / 2f, h, p);
+        }
+    }
+
+    float[] carregarMapa() {
+        float[] g = new float[MAP_COLS * MAP_ROWS];
+        String s = getSharedPreferences("boostff", MODE_PRIVATE).getString("mapa_grid", "");
+        if (s.isEmpty()) return g;
+        String[] parts = s.split(",");
+        for (int i = 0; i < parts.length && i < g.length; i++) {
+            try { g[i] = Float.parseFloat(parts[i]); } catch (Exception ignored) {}
+        }
+        return g;
+    }
+
+    void salvarMapa(float[] g) {
+        StringBuilder b = new StringBuilder();
+        for (int i = 0; i < g.length; i++) {
+            if (i > 0) b.append(',');
+            b.append(String.format(java.util.Locale.US, "%.1f", g[i]));
+        }
+        getSharedPreferences("boostff", MODE_PRIVATE).edit()
+                .putString("mapa_grid", b.toString()).apply();
+    }
+
+    boolean gravandoToques() {
+        return getSharedPreferences("boostff", MODE_PRIVATE).getBoolean("mapa_gravando", false);
+    }
+
+    void atualizarBotaoMapa() {
+        btnMapa.setText(gravandoToques()
+                ? "Mapa de toques: GRAVANDO (toque para parar e ver)"
+                : "Mapa de toques: gravar");
+    }
+
+    String resumoMapa(float[] g, int rot) {
+        float total = 0, esq = 0;
+        for (int c = 0; c < MAP_COLS; c++) {
+            for (int r = 0; r < MAP_ROWS; r++) {
+                float v = g[c * MAP_ROWS + r];
+                if (v <= 0) continue;
+                total += v;
+                int sx = rot == 0 ? r : (MAP_ROWS - 1 - r);
+                if (sx < MAP_ROWS / 2) esq += v;
+            }
+        }
+        if (total <= 0) {
+            return "Mapa vazio.\nToque em gravar, jogue uma partida e depois toque de novo para parar.\n";
+        }
+        int pe = Math.round(100f * esq / total);
+        int tot = (int) total;
+        return "Tempo com dedo na tela (soma dos dedos): " + (tot / 60) + " min " + (tot % 60) + " s\n"
+                + "Metade esquerda: " + pe + "% | direita: " + (100 - pe) + "%\n"
+                + "Vermelho = onde voce mais toca. Se o mapa estiver de cabeca para baixo, toque em Girar mapa.\n";
+    }
+
+    void girarMapa() {
+        heat.rot = heat.rot == 0 ? 1 : 0;
+        getSharedPreferences("boostff", MODE_PRIVATE).edit().putInt("mapa_rot", heat.rot).apply();
+        heat.invalidate();
+        log.setText(resumoMapa(heat.grid, heat.rot));
+    }
+
+    void zerarMapa() {
+        if (gravandoToques()) {
+            log.setText("Pare a gravacao antes de zerar.\n");
+            return;
+        }
+        getSharedPreferences("boostff", MODE_PRIVATE).edit().remove("mapa_grid").apply();
+        heat.grid = new float[MAP_COLS * MAP_ROWS];
+        heat.invalidate();
+        log.setText("Mapa zerado.\n");
+    }
+
+    void alternarGravacaoToques() {
+        if (!shizukuOk()) return;
+        if (gravandoToques()) pararGravacaoToques(); else iniciarGravacaoToques();
+    }
+
+    void iniciarGravacaoToques() {
+        btnMapa.setEnabled(false);
+        log.setText("Procurando a tela de toque...\n");
+        new Thread(() -> {
+            String info = sh("exec 2>/dev/null; for d in /dev/input/event*; do "
+                    + "if getevent -pl $d | grep -q ABS_MT_POSITION_X; then echo \"DEV $d\"; "
+                    + "getevent -pl $d | grep -E 'ABS_MT_POSITION_(X|Y)'; break; fi; done");
+            String dev = null;
+            int maxX = 0, maxY = 0;
+            java.util.regex.Pattern pm = java.util.regex.Pattern.compile("max\\s+(\\d+)");
+            for (String l : info.split("\n")) {
+                l = l.trim();
+                if (l.startsWith("DEV ")) dev = l.substring(4).trim();
+                java.util.regex.Matcher m = pm.matcher(l);
+                if (m.find()) {
+                    if (l.contains("ABS_MT_POSITION_X")) maxX = Integer.parseInt(m.group(1));
+                    else if (l.contains("ABS_MT_POSITION_Y")) maxY = Integer.parseInt(m.group(1));
+                }
+            }
+            String msg;
+            boolean ok = false;
+            if (dev == null || maxX <= 0 || maxY <= 0) {
+                msg = "Nao achei a tela de toque neste aparelho.\n" + info;
+            } else {
+                String r = sh("exec 2>/dev/null; rm -f /data/local/tmp/boostff_touch.log; "
+                        + "nohup getevent -l -t " + dev + " > /data/local/tmp/boostff_touch.log 2>/dev/null & "
+                        + "echo $! > /data/local/tmp/boostff_touch.pid; echo STARTED");
+                ok = r.contains("STARTED");
+                if (ok) {
+                    getSharedPreferences("boostff", MODE_PRIVATE).edit()
+                            .putBoolean("mapa_gravando", true)
+                            .putInt("mapa_maxx", maxX).putInt("mapa_maxy", maxY).apply();
+                    msg = "GRAVANDO os toques (" + dev + ").\n"
+                            + "Abra o jogo, jogue e volte aqui para parar.\n"
+                            + "Tudo que voce tocar na tela entra no mapa, inclusive menus.\n";
+                } else {
+                    msg = "Nao consegui iniciar a gravacao: " + r + "\n";
+                }
+            }
+            final String out = msg;
+            runOnUiThread(() -> {
+                log.setText(out);
+                atualizarBotaoMapa();
+                btnMapa.setEnabled(true);
+            });
+        }).start();
+    }
+
+    void pararGravacaoToques() {
+        btnMapa.setEnabled(false);
+        log.setText("Parando e processando os toques...\nPode levar alguns segundos.\n");
+        final android.content.SharedPreferences sp = getSharedPreferences("boostff", MODE_PRIVATE);
+        final int maxX = sp.getInt("mapa_maxx", 1079);
+        final int maxY = sp.getInt("mapa_maxy", 2399);
+        new Thread(() -> {
+            sh("exec 2>/dev/null; kill $(cat /data/local/tmp/boostff_touch.pid); sleep 0.6; echo OK");
+            float[] novo = new float[MAP_COLS * MAP_ROWS];
+            String erro = "";
+            try {
+                Process proc = shProc("exec 2>/dev/null; cat /data/local/tmp/boostff_touch.log");
+                BufferedReader r = new BufferedReader(new InputStreamReader(proc.getInputStream()));
+                processarLogToques(r, maxX, maxY, novo);
+                try { r.close(); } catch (Throwable ignored) {}
+                try { proc.destroy(); } catch (Throwable ignored) {}
+            } catch (Throwable e) {
+                erro = "\nErro ao ler os toques: " + e + "\n";
+            }
+            sh("exec 2>/dev/null; rm -f /data/local/tmp/boostff_touch.log "
+                    + "/data/local/tmp/boostff_touch.pid; echo OK");
+            float[] antigo = carregarMapa();
+            final float[] total = new float[MAP_COLS * MAP_ROWS];
+            for (int i = 0; i < total.length; i++) total[i] = antigo[i] + novo[i];
+            salvarMapa(total);
+            sp.edit().putBoolean("mapa_gravando", false).apply();
+            final String erroF = erro;
+            runOnUiThread(() -> {
+                heat.grid = total;
+                heat.invalidate();
+                log.setText(resumoMapa(total, heat.rot) + erroF);
+                atualizarBotaoMapa();
+                btnMapa.setEnabled(true);
+            });
+        }).start();
+    }
+
+    // Le a saida do "getevent -l -t" e soma, em segundos, quanto tempo cada
+    // regiao da tela ficou com um dedo em cima (tempo = entre dois SYN_REPORT).
+    void processarLogToques(BufferedReader r, int maxX, int maxY, float[] grid) throws Exception {
+        final int N = 16;
+        int[] x = new int[N], y = new int[N];
+        boolean[] ativo = new boolean[N], temX = new boolean[N], temY = new boolean[N];
+        int[] px = new int[N], py = new int[N];
+        boolean[] pativo = new boolean[N];
+        int slot = 0;
+        double ultimo = -1;
+        String line;
+        while ((line = r.readLine()) != null) {
+            int a = line.indexOf('['), b = line.indexOf(']');
+            if (a < 0 || b < 0) continue;
+            double ts;
+            try { ts = Double.parseDouble(line.substring(a + 1, b).trim()); }
+            catch (Exception e) { continue; }
+            String[] t = line.substring(b + 1).trim().split("\\s+");
+            int i = 0;
+            while (i < t.length && !t[i].startsWith("EV_")) i++;
+            if (i + 2 >= t.length) continue;
+            String tipo = t[i], cod = t[i + 1];
+            long v;
+            try { v = Long.parseLong(t[i + 2], 16); } catch (Exception e) { continue; }
+            if (tipo.equals("EV_ABS")) {
+                if (cod.equals("ABS_MT_SLOT")) {
+                    slot = (int) v;
+                    if (slot < 0 || slot >= N) slot = 0;
+                } else if (cod.equals("ABS_MT_TRACKING_ID")) {
+                    if (v == 0xffffffffL) {
+                        ativo[slot] = false;
+                    } else {
+                        ativo[slot] = true;
+                        temX[slot] = false;
+                        temY[slot] = false;
+                    }
+                } else if (cod.equals("ABS_MT_POSITION_X")) {
+                    x[slot] = (int) v;
+                    temX[slot] = true;
+                } else if (cod.equals("ABS_MT_POSITION_Y")) {
+                    y[slot] = (int) v;
+                    temY[slot] = true;
+                }
+            } else if (tipo.equals("EV_SYN") && cod.equals("SYN_REPORT")) {
+                // o intervalo que terminou agora vale para o estado do SYN anterior
+                if (ultimo >= 0) {
+                    double dt = ts - ultimo;
+                    if (dt > 0 && dt < 60) {
+                        for (int s = 0; s < N; s++) {
+                            if (!pativo[s]) continue;
+                            int c = (int) ((long) px[s] * MAP_COLS / (maxX + 1));
+                            int rr = (int) ((long) py[s] * MAP_ROWS / (maxY + 1));
+                            if (c < 0) c = 0;
+                            if (c >= MAP_COLS) c = MAP_COLS - 1;
+                            if (rr < 0) rr = 0;
+                            if (rr >= MAP_ROWS) rr = MAP_ROWS - 1;
+                            grid[c * MAP_ROWS + rr] += (float) dt;
+                        }
+                    }
+                }
+                ultimo = ts;
+                for (int s = 0; s < N; s++) {
+                    pativo[s] = ativo[s] && temX[s] && temY[s];
+                    px[s] = x[s];
+                    py[s] = y[s];
+                }
+            }
+        }
+    }
+
     // ---------- MODO JOGO ----------
     // Ligado: ativa Nao Perturbe, fecha os apps da lista KILL e impede que
     // eles rodem em segundo plano. Desligado: tudo volta ao normal.
@@ -418,6 +732,13 @@ public class MainActivity extends Activity {
         } catch (Throwable t) {
             return false;
         }
+    }
+
+    static Process shProc(String cmd) throws Exception {
+        Method m = Shizuku.class.getDeclaredMethod("newProcess",
+                String[].class, String[].class, String.class);
+        m.setAccessible(true);
+        return (Process) m.invoke(null, new Object[]{new String[]{"sh", "-c", cmd}, null, null});
     }
 
     static String sh(String cmd) {
